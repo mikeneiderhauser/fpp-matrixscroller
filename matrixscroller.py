@@ -183,6 +183,13 @@ def get_fpp_models(host: str) -> list:
     return []
 
 
+def get_fpp_fonts(host: str) -> list:
+    data = fpp_get(host, "/api/overlays/fonts")
+    if isinstance(data, list):
+        return [font for font in data if isinstance(font, str)]
+    return []
+
+
 def fpp_post_command(host: str, payload: dict) -> Optional[dict]:
     """POST to FPP's /api/command endpoint. Returns parsed response or None on error."""
     url  = f"http://{host}/api/command"
@@ -219,54 +226,6 @@ def fpp_put(host: str, path: str, payload: dict) -> bool:
     except Exception as e:
         log.debug("FPP PUT %s failed: %s", path, e)
         return False
-
-
-# ── Font detection ────────────────────────────────────────────────────────────
-
-# Only .pfb Type1 fonts work with FPP 10's compiled fppd / GraphicsMagick.
-# TrueType (.ttf) files exist on disk but mapFont() silently fails to resolve them.
-# FPP's /api/overlays/fonts lists those too, so scan for .pfb files instead.
-_FONT_DIRS = [
-    "/usr/share/fonts/X11/Type1/",
-    "/usr/local/share/fonts/",
-]
-_FONT_EXTENSIONS = {".pfb"}
-
-_detected_fonts: Optional[List[str]] = None
-_detected_fonts_lock = threading.Lock()
-
-
-def _scan_font_dir(directory: str, found: dict):
-    """Recursively collect {name: path} for font files, skipping symlinks."""
-    try:
-        for entry in os.scandir(directory):
-            if entry.is_symlink():
-                continue
-            if entry.is_dir(follow_symlinks=False):
-                _scan_font_dir(entry.path + "/", found)
-            elif entry.is_file(follow_symlinks=False):
-                base, ext = os.path.splitext(entry.name)
-                if ext.lower() in _FONT_EXTENSIONS:
-                    found[base] = entry.path
-    except OSError:
-        pass
-
-
-def detect_fonts() -> List[str]:
-    """
-    Return a sorted list of font names that have actual files on disk in the
-    same directories FPP scans. Results are cached after the first call.
-    """
-    global _detected_fonts
-    with _detected_fonts_lock:
-        if _detected_fonts is not None:
-            return _detected_fonts
-        found: dict = {}
-        for d in _FONT_DIRS:
-            _scan_font_dir(d, found)
-        _detected_fonts = sorted(found.keys())
-        log.debug("Font detection: %d fonts found on disk", len(_detected_fonts))
-        return _detected_fonts
 
 
 def get_fpp_media_meta(host: str, filename: str) -> dict:
@@ -917,6 +876,10 @@ class MatrixScrollerDaemon:
         host = self._global().get("fpp_host", "localhost")
         return get_fpp_models(host)
 
+    def get_fonts(self) -> list:
+        host = self._global().get("fpp_host", "localhost")
+        return get_fpp_fonts(host)
+
     def list_backups(self) -> list:
         try:
             files = [f for f in os.listdir(BACKUP_DIR)
@@ -1059,7 +1022,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             self._send_json(200, _daemon.get_models())
 
         elif path == "/api/plugin/matrixscroller/fonts":
-            self._send_json(200, detect_fonts())
+            self._send_json(200, _daemon.get_fonts())
 
         elif path == "/api/plugin/matrixscroller/version":
             self._send_json(200, {"commit": GIT_COMMIT})
