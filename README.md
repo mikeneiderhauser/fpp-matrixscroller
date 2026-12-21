@@ -102,7 +102,7 @@ http://<fpp-ip>/api/plugin/fpp-matrixscroller/<endpoint>
 | POST | `config` | Update and save configuration (JSON body) |
 | POST | `reload` | Reload config from disk without restart |
 | GET | `models` | Available FPP pixel overlay models |
-| GET | `fonts` | Available fonts detected on disk |
+| GET | `fonts` | Fonts FPP's Text effect can use (from FPP's font list) |
 | GET | `music` | Music files available in FPP |
 | GET | `sequences` | Sequence (FSEQ) files available in FPP |
 | GET | `version` | Current git commit hash of the deployed plugin |

@@ -321,7 +321,7 @@ Returns the list of pixel overlay models available in FPP.
 
 ### `GET /fonts`
 
-Returns the list of fonts detected on disk in the directories FPP scans. Only fonts with actual files present are included.
+Returns the fonts FPP's Text effect can use, as FPP's own `/api/overlays/fonts` lists them. On FPP 10.2 and later this includes TrueType fonts, so fonts installed as system packages show up too. The list is empty if FPP doesn't answer.
 
 **Response**
 ```json
