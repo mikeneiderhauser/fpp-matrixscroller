@@ -642,6 +642,10 @@ class PanelController:
             ac = auto_color_settings(self.cfg)
             if ac:
                 entry = (auto_colors or {}).get(self.cfg.get("id", "")) or {}
+                # Live colour running: the matrix shows the props' colour now,
+                # not the colour the scroll started in.
+                if entry.get("live") and _HEX_COLOR.match(entry.get("color") or ""):
+                    active_color, source = entry["color"], "auto"
                 auto = {
                     "helper": auto_colors is not None,   # the helper is running
                     "color": entry.get("color", ""),     # the props' colour, held while dark ("" until first lit)
