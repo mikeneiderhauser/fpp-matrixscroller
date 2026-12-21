@@ -8,9 +8,18 @@ PLUGIN_DIR=$(cd "$(dirname "$0")/.." && pwd)
 
 chmod +x "$PLUGIN_DIR/plugin_event.sh"
 chmod +x "$PLUGIN_DIR/matrixscroller.py"
-chmod +x "$PLUGIN_DIR/scripts/fpp_uninstall.sh"
+chmod +x "$PLUGIN_DIR/scripts/fpp_uninstall.sh" "$PLUGIN_DIR/scripts/preStart.sh"
 # fppd runs these directly (FPP commands and the callbacks script)
 chmod +x "$PLUGIN_DIR/callbacks.sh" "$PLUGIN_DIR"/commands/*.sh
+
+# Build the auto colour helper (src/AutoColorPlugin.cpp) against this FPP's
+# headers. Only Auto Color needs it: if it doesn't build, panels keep their own
+# colour and everything else works, so a failed build doesn't fail the install.
+if make -C "$PLUGIN_DIR" "SRCDIR=${SRCDIR:-/opt/fpp/src}"; then
+    echo "Auto colour helper built"
+else
+    echo "WARNING: the auto colour helper didn't build; Auto Color will use each panel's own colour"
+fi
 
 mkdir -p "$MS_LOGDIR"
 mkdir -p "$MS_MEDIADIR/config"

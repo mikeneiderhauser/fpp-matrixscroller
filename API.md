@@ -24,6 +24,7 @@ Returns the current running state of the daemon and all configured panels.
 ```json
 {
   "running": true,
+  "auto_color_helper": true,
   "current_song": "Artist - Title",
   "media_meta": {
     "title": "Title",
@@ -38,7 +39,17 @@ Returns the current running state of the daemon and all configured panels.
       "name": "Panel 1",
       "enabled": true,
       "model": "YardMatrix",
-      "color": "#ff0000",
+      "color": "#20FF40",
+      "color_source": "auto",
+      "auto_color": {
+        "helper": true,
+        "color": "#20FF40",
+        "lit": true,
+        "nodes": 1200,
+        "live": true,
+        "live_note": "",
+        "errors": []
+      },
       "mode": "media",
       "message": "Title - Artist",
       "song_key": "MySong",
@@ -47,6 +58,18 @@ Returns the current running state of the daemon and all configured panels.
   ]
 }
 ```
+
+`color` is the colour of the scroll on the panel now and `color_source` where it came from: `auto` (the props, see [Auto Color](README.md#auto-color)), `override` (a song override's colour) or `fixed` (the panel's own colour). `auto_color` is `null` unless the panel has Auto Color on with props chosen; then it reports what the props show right now, which the next scroll will take:
+
+| Field | Meaning |
+|-------|---------|
+| `helper` | The auto colour helper is running (also `auto_color_helper` at the top). `false`: the panel uses its own colour |
+| `color` | The props' colour; while they're dark, the last one, which the text holds. `""` until they first light up after fppd starts |
+| `lit` | The props are lit now (a dark gap under 1.5 s keeps them lit) |
+| `nodes` | Pixels followed, across all the props found |
+| `live` | The text is being recoloured during the scroll right now |
+| `live_note` | Why live colour can't run (e.g. the matrix is on another player), `""` when it can or it's off |
+| `errors` | Props the helper couldn't follow, e.g. `model 'Arches' not found` |
 
 A panel's `song_key` is the `song_overrides` key in use (e.g. `TuneToPixel2.fseq`) when an override matches what is playing; otherwise, in `media` mode, it is the playing media or sequence name without its extension, and `""` in any other mode.
 
@@ -90,6 +113,7 @@ Returns the full active configuration.
       "position": "R2L",
       "pixelspersecond": 15,
       "repeat_delay": 0,
+      "auto_color": { "enabled": true, "models": ["Arches", "MegaTree"], "mode": "dominant", "smoothing": 1.0, "live": true },
       "media": {
         "enabled": true,
         "pre_roll":  { "enabled": false, "text": "" },

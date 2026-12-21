@@ -5,6 +5,16 @@
 .ms-so-fields  { display:grid; grid-template-columns:8rem 1fr 6rem 1fr 6rem; gap:0.5rem; align-items:end; }
 .ms-section-lbl { font-size:0.78em; color:var(--bs-secondary); text-transform:uppercase; letter-spacing:0.07em; font-weight:600; margin:14px 0 6px; }
 @media (max-width:768px) { .ms-mode-cols,.ms-so-fields { grid-template-columns:1fr; } }
+.ms-ac-cols { display:grid; grid-template-columns:1fr 1.4fr 10rem; gap:0.75rem; align-items:start; }
+.ms-ac-list { max-height:11rem; overflow-y:auto; border:1px solid var(--bs-border-color); border-radius:0.25rem; padding:0.25rem 0.5rem; font-size:0.85em; }
+/* Flex rows, not Bootstrap's .form-check: FPP draws checkboxes taller than a .form-check line, so its floated
+   inputs catch on the row above and the list stair-steps. Same pattern as the panel's Enabled box. */
+.ms-ac-row { display:flex; align-items:center; gap:0.5rem; margin:0; padding:0.1rem 0; cursor:pointer; }
+.ms-ac-row input, .ms-ac-chk input { float:none; margin:0; width:1em; height:1em; flex-shrink:0; }
+.ms-ac-chk { display:flex; align-items:center; gap:0.5rem; margin-bottom:0.35rem; }
+.ms-ac-chk label { margin:0; }
+.ms-ac-off  { opacity:0.5; pointer-events:none; }
+@media (max-width:768px) { .ms-ac-cols { grid-template-columns:1fr; } }
 select.form-select-sm { padding-top: 0.25rem !important; padding-bottom: 0.25rem !important; line-height: 1.5; }
 </style>
 
@@ -252,7 +262,7 @@ async function loadStatus() {
       const badgeCls = p.mode === 'media' ? 'bg-success' : p.mode === 'no_media' ? 'bg-warning text-dark' : 'bg-secondary';
       const modeLabel = p.mode === 'media' ? 'Media Playing' : p.mode === 'no_media' ? 'Media Idle' : p.mode || 'Stopped';
       const color = p.color || '';
-      const swatch = color ? `<span style="display:inline-block;width:0.75rem;height:0.75rem;border-radius:2px;background:${escHtml(color)};border:1px solid var(--bs-border-color);flex-shrink:0;"></span>` : '';
+      const swatch = color ? `<span id="swatch_${escHtml(p.id)}" style="display:inline-block;width:0.75rem;height:0.75rem;border-radius:2px;background:${escHtml(color)};border:1px solid var(--bs-border-color);flex-shrink:0;"></span>` : '';
       return `<div class="col-md-6 col-lg-4">
         <div class="card h-100">
           <div class="card-body p-2">
@@ -262,6 +272,7 @@ async function loadStatus() {
               <span class="badge ${badgeCls}">${modeLabel}</span>
             </div>
             <div class="text-muted" style="font-size:0.78em;">Model: ${escHtml(p.model||'—')}${(() => { const m = models.find(m => _modelName(m) === p.model); const d = m ? _modelDims(m) : ''; return d ? ` (${escHtml(d)})` : ''; })()}</div>
+            ${autoColorStatus(p)}
             <div class="small text-break mt-1">${escHtml(p.message||'(no message)')}</div>
             <div class="input-group input-group-sm mt-2">
               <input type="text" class="form-control" placeholder="Override message…" id="ov_${escHtml(p.id)}">
@@ -294,6 +305,22 @@ async function loadStatus() {
         </div>
       </div>`;
   }
+}
+
+// One line on a status card for a panel with Auto Color on.
+function autoColorStatus(p) {
+  const ac = p.auto_color;
+  if (!ac) return '';
+  const sw = c => `<span style="display:inline-block;width:0.7rem;height:0.7rem;border-radius:2px;background:${escHtml(c)};border:1px solid var(--bs-border-color);vertical-align:middle;"></span>`;
+  let text;
+  if (!ac.helper) text = '<span class="text-warning">colour helper not running: using the panel colour</span>';
+  else if (ac.lit && ac.color) text = `props <span id="acsw_${escHtml(p.id)}">${sw(ac.color)} ${escHtml(ac.color)}</span>`;
+  else if (ac.color) text = `props dark: holding ${sw(ac.color)} ${escHtml(ac.color)}`;
+  else text = 'props not lit yet: using the panel colour';
+  if (ac.helper && ac.live) text += ' <span class="badge bg-info text-dark">live</span>';
+  const note = ac.helper && ac.live_note ? `<div>${escHtml(ac.live_note)}</div>` : '';
+  const errs = (ac.errors||[]).map(e => `<div class="text-danger">${escHtml(e)}</div>`).join('') + note;
+  return `<div class="text-muted" style="font-size:0.78em;">Auto Color: ${text}${errs}</div>`;
 }
 
 async function sendOverride(panelId) {
@@ -619,6 +646,36 @@ function renderPanel(panelIdx, pcfg) {
       </div>
     </div>
 
+    <div class="ms-section-lbl">Auto Color</div>
+    <div class="ms-ac-cols mb-3">
+      <div>
+        <div class="ms-ac-chk">
+          <input type="checkbox" class="form-check-input" style="width:1em;height:1em;" id="p${panelIdx}_ac_en" onchange="toggleAutoColor(${panelIdx})">
+          <label for="p${panelIdx}_ac_en">Follow the props' colour</label>
+        </div>
+        <div class="ms-ac-chk" id="p${panelIdx}_ac_live_wrap">
+          <input type="checkbox" class="form-check-input" style="width:1em;height:1em;" id="p${panelIdx}_ac_live">
+          <label for="p${panelIdx}_ac_live">Change colour during the scroll</label>
+        </div>
+        <p class="text-muted small mb-0">The text takes the colour the chosen props show in the sequence, at full brightness: as each scroll starts, and with <em>Change colour during the scroll</em>, all the way through it (when the matrix is on this player). When the props go dark, the text holds the last colour they showed (the panel's Color is used only until they first light up); a song override's Color still wins.</p>
+      </div>
+      <div id="p${panelIdx}_ac_props_wrap">
+        <label class="form-label form-label-sm mb-1">Props to follow</label>
+        <input type="search" id="p${panelIdx}_ac_filter" class="form-control form-control-sm mb-1" placeholder="Filter models…" oninput="filterAcModels(${panelIdx})">
+        <div class="ms-ac-list" id="p${panelIdx}_ac_list">${acModelList(panelIdx, (pcfg.auto_color||{}).models||[])}</div>
+      </div>
+      <div id="p${panelIdx}_ac_opts_wrap">
+        <label class="form-label form-label-sm">Pick</label>
+        <select id="p${panelIdx}_ac_mode" class="form-select form-select-sm mb-2" title="Dominant: the hue most lit pixels share. Average: the mix of the lit pixels. Brightest: the brightest pixel.">
+          <option value="dominant">Dominant</option>
+          <option value="average">Average</option>
+          <option value="brightest">Brightest</option>
+        </select>
+        <label class="form-label form-label-sm">Smoothing (s)</label>
+        <input type="number" id="p${panelIdx}_ac_smoothing" class="form-control form-control-sm" min="0" max="30" step="0.5" title="How long the colour takes to follow a change: higher is steadier, 0 takes the colour of the moment">
+      </div>
+    </div>
+
     <div class="ms-section-lbl">Message Fields</div>
     <p class="text-muted small mb-2">Message order: <code>Pre-Roll · Tune To · Song Info · Post-Roll</code>, joined by the Gap separator.</p>
     <div class="ms-mode-cols mb-3">
@@ -651,6 +708,33 @@ function renderPanel(panelIdx, pcfg) {
   </div>`;
 }
 
+// The props list: every model, plus any chosen one FPP no longer has (kept, so a save doesn't drop it).
+function acModelList(panelIdx, selected) {
+  const names = models.map(_modelName);
+  const missing = selected.filter(n => !names.includes(n));
+  const rows = [...missing, ...names].map((name, i) => {
+    const id = `p${panelIdx}_acm_${i}`;
+    const gone = missing.includes(name) ? ' <span class="text-danger">(not found)</span>' : '';
+    return `<label class="ms-ac-row" data-name="${escHtml(name.toLowerCase())}" for="${id}">
+      <input type="checkbox" class="form-check-input" style="width:1em;height:1em;" id="${id}" value="${escHtml(name)}" ${selected.includes(name)?'checked':''}>
+      <span>${escHtml(name)}${gone}</span>
+    </label>`;
+  });
+  return rows.length ? rows.join('') : '<span class="text-muted">No models found</span>';
+}
+
+function filterAcModels(panelIdx) {
+  const q = (document.getElementById(`p${panelIdx}_ac_filter`)?.value || '').trim().toLowerCase();
+  document.querySelectorAll(`#p${panelIdx}_ac_list .ms-ac-row`).forEach(r => {
+    r.style.display = !q || r.dataset.name.includes(q) ? '' : 'none';
+  });
+}
+
+function toggleAutoColor(panelIdx) {
+  const on = document.getElementById(`p${panelIdx}_ac_en`)?.checked;
+  ['props','opts','live'].forEach(k => document.getElementById(`p${panelIdx}_ac_${k}_wrap`)?.classList.toggle('ms-ac-off', !on));
+}
+
 function renderPanelTabs() {
   const tabs = document.getElementById('ms-panel-tabs');
   const secs = document.getElementById('ms-panel-sections');
@@ -681,6 +765,13 @@ function applyPanelToUI(idx, pcfg) {
   if (posSel) posSel.value = pcfg.position || 'R2L';
 
   updateModelDims(idx);
+
+  const ac = pcfg.auto_color || {};
+  get(`p${idx}_ac_en`).checked      = !!ac.enabled;
+  get(`p${idx}_ac_mode`).value      = ac.mode || 'dominant';
+  get(`p${idx}_ac_smoothing`).value = ac.smoothing ?? 1;
+  get(`p${idx}_ac_live`).checked    = ac.live !== false;
+  toggleAutoColor(idx);
 
   ['media','no_media'].forEach(mode => {
     const enEl = get(`p${idx}_${mode}_enabled`);
@@ -731,6 +822,14 @@ function collectPanel(idx) {
   ['artist','title','album'].forEach(field => {
     panel.media[field] = { enabled: get(`p${idx}_media_${field}_en`)?.checked ?? metaDef[field] };
   });
+  const sm = parseFloat(get(`p${idx}_ac_smoothing`).value);
+  panel.auto_color = {
+    enabled:   get(`p${idx}_ac_en`).checked,
+    models:    [...document.querySelectorAll(`#p${idx}_ac_list input:checked`)].map(c => c.value),
+    mode:      get(`p${idx}_ac_mode`).value || 'dominant',
+    live:      get(`p${idx}_ac_live`).checked,
+    smoothing: isNaN(sm) ? 1 : Math.min(30, Math.max(0, sm)),
+  };
   panel.song_overrides = collectSongOverrides(idx);
   return panel;
 }
@@ -751,6 +850,7 @@ function addPanel() {
   config.panels.push({
     id:`panel_${newIdx+1}`, name:`Panel ${newIdx+1}`, enabled:true, model:'',
     color:'#ff0000', font:'NimbusSans-Regular', fontsize:10, position:'R2L', pixelspersecond:15, repeat_delay:0,
+    auto_color:{enabled:false, models:[], mode:'dominant', smoothing:1, live:true},
     media:{enabled:true,pre_roll:{enabled:false,text:''},tune_to:{enabled:false,text:'Tune To:'},
            artist:{enabled:true},title:{enabled:true},album:{enabled:false},
            post_roll:{enabled:false,text:''},gap:{enabled:true,text:' | '}},
@@ -1079,6 +1179,30 @@ init();
 // ── Live Preview ──────────────────────────────────────────────────────────────
 let previewEnabled  = false;
 let previewTimer    = null;
+// Live colour: while the helper recolours a panel's text, the overlay buffer the preview reads still holds the
+// colour the scroll started in. liveColors[panel id] is the colour the matrix shows now (null: none), polled from
+// /status every LIVE_POLL_MS while the preview runs, and applied to the preview the same way the helper does.
+const LIVE_POLL_MS  = 400;
+const liveColors    = {};
+let liveTimer       = null;
+
+function applyLiveStatus(data) {
+  (data.panels || []).forEach(p => {
+    const ac = p.auto_color;
+    liveColors[p.id] = ac && ac.helper && ac.live && /^#[0-9A-Fa-f]{6}$/.test(ac.color || '') ? ac.color : null;
+    const sw = document.getElementById(`swatch_${p.id}`);
+    if (sw && p.color) sw.style.background = p.color;
+    const acsw = document.getElementById(`acsw_${p.id}`);
+    if (acsw && ac && ac.color) acsw.innerHTML = `<span style="display:inline-block;width:0.7rem;height:0.7rem;border-radius:2px;background:${escHtml(ac.color)};border:1px solid var(--bs-border-color);vertical-align:middle;"></span> ${escHtml(ac.color)}`;
+  });
+}
+
+async function liveTick() {
+  try {
+    const data = await apiFetch('/status');
+    if (!data.error) applyLiveStatus(data);
+  } catch(e) {}
+}
 let previewRateMs   = 100;
 const previewCollapsed = new Set();
 
@@ -1126,12 +1250,15 @@ function updatePreviewRate() {
 
 function startPreviewTimer() {
   stopPreviewTimer();
+  liveTick();
+  liveTimer = setInterval(liveTick, LIVE_POLL_MS);
   previewTick();
   previewTimer = setInterval(previewTick, previewRateMs);
 }
 
 function stopPreviewTimer() {
   if (previewTimer) { clearInterval(previewTimer); previewTimer = null; }
+  if (liveTimer)    { clearInterval(liveTimer);    liveTimer = null; }
 }
 
 async function previewTick() {
@@ -1176,12 +1303,14 @@ async function previewTickPanel(panelId) {
     if (!resp.ok) return;
     const d = await resp.json();
     if (!Array.isArray(d.data) || d.data.length < w * h * 3) return;
-    renderModelToCanvas(canvas, d.data, w, h);
+    renderModelToCanvas(canvas, d.data, w, h, liveColors[panelId]);
   } catch(e) {}
 }
 
 const _PREV_MAX_W = 400, _PREV_MAX_H = 400;
-function renderModelToCanvas(canvas, data, w, h) {
+// live: "#RRGGBB" to show each lit pixel in that colour at its own level, as the helper does on the matrix.
+function renderModelToCanvas(canvas, data, w, h, live) {
+  const lc = live ? [1, 3, 5].map(i => parseInt(live.substr(i, 2), 16)) : null;
   const scale = Math.max(1, Math.floor(Math.min(_PREV_MAX_W / w, _PREV_MAX_H / h)));
   const cw = w * scale, ch = h * scale;
   if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
@@ -1191,8 +1320,12 @@ function renderModelToCanvas(canvas, data, w, h) {
   for (let row = 0; row < h; row++) {
     for (let col = 0; col < w; col++) {
       const i = (row * w + col) * 3;
-      const r = data[i], g = data[i+1], b = data[i+2];
+      let r = data[i], g = data[i+1], b = data[i+2];
       if (r || g || b) {
+        if (lc) {
+          const m = Math.max(r, g, b);
+          r = Math.round(lc[0] * m / 255); g = Math.round(lc[1] * m / 255); b = Math.round(lc[2] * m / 255);
+        }
         ctx.fillStyle = `rgb(${r},${g},${b})`;
         ctx.fillRect(col * scale, row * scale, scale, scale);
       }

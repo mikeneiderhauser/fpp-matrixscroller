@@ -10,6 +10,7 @@ FPP plugin that scrolls the playing song's title and artist (from its MP3 tags),
 - **Configurable message fields** — Pre-Roll, Tune To, Song Info, Post-Roll, Gap separator; each independently enabled per mode
 - **Song info order** — Title · Artist · Album, joined with ` - `; each field individually enabled
 - **Song and sequence overrides** — override color, font, direction, speed, and artist/title/album text for a specific song or FSEQ sequence; or suppress the overlay entirely for one
+- **Auto Color** — scroll the text in the colour your props are showing: pick the props, and each scroll takes their colour from the sequence (dominant, average or brightest), the same way as [fpp-net2rf-auto](https://github.com/mikeneiderhauser/fpp-net2rf-auto)
 - **Repeat delay** — configurable per-panel pause between scroll repetitions (default 0 s)
 - **Immediate media transitions** — stops the current effect and restarts immediately when the song changes; switches to no-media as soon as the current effect finishes rather than leaving the matrix dark
 - **Enable Output toggle** — suppress all overlay effects without stopping the daemon
@@ -26,6 +27,7 @@ FPP plugin that scrolls the playing song's title and artist (from its MP3 tags),
 - FPP 9.0+ (primarily tested on FPP 10)
 - Python 3.7+
 - One or more Pixel Overlay models configured in FPP
+- For Auto Color only: the small C++ helper, built on the player at install (FPP has the tools). Built against current FPP; if it doesn't build, everything else still works and panels keep their own colour
 
 ## Installation
 
@@ -78,7 +80,7 @@ Open the plugin page in FPP's web interface. The UI includes:
 
 - **FPP Status Bar** — current song, progress bar, and embedded ID3 tags
 - **Panel Status** — live mode badge, active message, and manual message override per panel
-- **Panels** — full per-panel config including display settings, message fields, and song/sequence overrides
+- **Panels** — full per-panel config including display settings, Auto Color, message fields, and song/sequence overrides
 - **Global Settings** — FPP host, poll interval, media idle timeout, Sequence Without Audio, Enable Output toggle
 - **Daemon Control** — Start / Restart / Stop with live Online/Offline badge
 - **Config Snapshots** — save a named snapshot (timestamp pre-filled), download the current config as JSON, upload a JSON file to restore, or select a previous snapshot and restore it
@@ -211,6 +213,50 @@ Each step tries the exact filename first, then the name without its extension, c
 
 A sequence override also makes a sequence without audio display as media on that panel, even with `sequence_only` set to `idle`. It shows the override's artist/title (or the sequence name) with its colour, font and direction; unchecking **Play overlay** blanks the panel for that sequence instead. Animations without an override keep showing the Media Idle message.
 
+## Auto Color
+
+With **Auto Color** on, a panel's text follows the colour of props you choose instead of its fixed **Color**. Each scroll starts in the props' colour, and with **Change colour during the scroll** (on by default) the text keeps following them all the way through.
+
+- **Props to follow**: any FPP channel models (the list has a filter). Pick several and they count as one.
+- **Pick**: how the props' pixels become one colour. Only lit pixels count, so a chase on a dark prop gives the chase's colour.
+  - **Dominant** (default): the hue most of the lit pixels share.
+  - **Average**: the mix of the lit pixels (red and green make yellow).
+  - **Brightest**: the brightest pixel.
+- **Smoothing**: how many seconds the colour takes to follow a change (default 1), so a flash or a busy effect gives the colour of the moment, not of one frame. `0` takes each frame as it is. With live colour this is how gently the text fades from one colour to the next.
+- **Change colour during the scroll**: recolour the text on the matrix every frame. Without it the colour changes only at the next repeat or song, and the scroll never restarts for a colour change.
+
+Live colour needs the matrix on the player the plugin runs on (**FPP Host** is this player). It recolours only the panel's own matrix, only while it shows the scroller's text (opaque, a Text effect running), and only pixels that are already lit, keeping each pixel's level, so anti-aliased edges stay smooth. It never writes black or a dim colour, so the text can't be darkened or hidden: while the props are dark it holds the last colour. With the matrix on another player the panel's status says so, and the colour changes at each repeat.
+
+The colour is always scaled to full brightness, so the text shows the props' colour, not how bright they happen to be; the matrix model's own brightness still applies. It is read from the sequence before overlays, so the scroller's own text never feeds back into it, and overlay effects on the props don't count.
+
+When the props go dark (a fade, a pause between songs, a dark song), the text **holds the last colour they showed**, at full brightness, until they light up again, so the text never goes dark or falls back mid-show. After 5 s of dark, the next colour is taken straight away rather than faded into, so a new song starts in its own colour.
+
+The panel's own **Color** is used only:
+- until the props first light up after fppd starts;
+- while the helper isn't running (see below).
+
+A song or sequence override that sets a **Color** always wins over Auto Color.
+
+The Panel Status cards show what each Auto Color panel's props are showing now (or the colour being held while they're dark), a **live** badge while the text is being recoloured, and any prop that couldn't be found.
+
+### Following props on a remote player
+
+The props are read from the sequence of the player the plugin runs on. To follow them on a remote, that remote needs:
+- **the props' models**, so it can find their channels: upload the models to it with xLights' FPP Connect, or add them on its Pixel Overlay Models page. Its outputs aren't needed; don't give it the master's outputs, or both players drive the same controllers;
+- **a full sequence**: FPP Connect can send a remote only its own channels, and the props then look dark there.
+
+A prop that isn't found shows as an error on the status card; "props not lit yet", or "props dark" through a lit song, means the remote's sequence doesn't have that prop's channels.
+
+### The colour helper
+
+The colours come from a small C++ part of the plugin (`src/AutoColorPlugin.cpp`) that fppd loads, like any native plugin: fppd hands it each frame of the sequence, and each frame of output for live colour. It does no work unless a panel has Auto Color on, adds no network routes, and writes the colours four times a second to `/dev/shm/fpp-matrixscroller-autocolor.json` (memory, not the SD card), where the daemon reads them.
+
+The install builds it against the player's FPP (`make`). Current FPP loads it straight away; on an older FPP, restart fppd once after installing. If the build fails, the install still completes and Auto Color panels use their own colour; the log says so once.
+
+The props are read on the player the plugin runs on. With **FPP Host** set to another player, the colour still comes from this player's sequence.
+
+`make test` runs the colour logic's tests on any machine (`test/test_color_logic.cpp`).
+
 ## Config Structure
 
 ```json
@@ -235,6 +281,13 @@ A sequence override also makes a sequence without audio display as media on that
       "position": "R2L",
       "pixelspersecond": 15,
       "repeat_delay": 0,
+      "auto_color": {
+        "enabled": false,
+        "models": [],
+        "mode": "dominant",
+        "smoothing": 1.0,
+        "live": true
+      },
       "media": {
         "enabled": true,
         "pre_roll":  { "enabled": false, "text": "" },
