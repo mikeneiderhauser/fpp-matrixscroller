@@ -7,6 +7,12 @@
 @media (max-width:768px) { .ms-mode-cols,.ms-so-fields { grid-template-columns:1fr; } }
 .ms-ac-cols { display:grid; grid-template-columns:1fr 1.4fr 10rem; gap:0.75rem; align-items:start; }
 .ms-ac-list { max-height:11rem; overflow-y:auto; border:1px solid var(--bs-border-color); border-radius:0.25rem; padding:0.25rem 0.5rem; font-size:0.85em; }
+/* Flex rows, not Bootstrap's .form-check: FPP draws checkboxes taller than a .form-check line, so its floated
+   inputs catch on the row above and the list stair-steps. Same pattern as the panel's Enabled box. */
+.ms-ac-row { display:flex; align-items:center; gap:0.5rem; margin:0; padding:0.1rem 0; cursor:pointer; }
+.ms-ac-row input, .ms-ac-chk input { float:none; margin:0; width:1em; height:1em; flex-shrink:0; }
+.ms-ac-chk { display:flex; align-items:center; gap:0.5rem; margin-bottom:0.35rem; }
+.ms-ac-chk label { margin:0; }
 .ms-ac-off  { opacity:0.5; pointer-events:none; }
 @media (max-width:768px) { .ms-ac-cols { grid-template-columns:1fr; } }
 select.form-select-sm { padding-top: 0.25rem !important; padding-bottom: 0.25rem !important; line-height: 1.5; }
@@ -643,13 +649,13 @@ function renderPanel(panelIdx, pcfg) {
     <div class="ms-section-lbl">Auto Color</div>
     <div class="ms-ac-cols mb-3">
       <div>
-        <div class="form-check mb-1">
-          <input type="checkbox" class="form-check-input" id="p${panelIdx}_ac_en" onchange="toggleAutoColor(${panelIdx})">
-          <label class="form-check-label" for="p${panelIdx}_ac_en">Follow the props' colour</label>
+        <div class="ms-ac-chk">
+          <input type="checkbox" class="form-check-input" style="width:1em;height:1em;" id="p${panelIdx}_ac_en" onchange="toggleAutoColor(${panelIdx})">
+          <label for="p${panelIdx}_ac_en">Follow the props' colour</label>
         </div>
-        <div class="form-check mb-1" id="p${panelIdx}_ac_live_wrap">
-          <input type="checkbox" class="form-check-input" id="p${panelIdx}_ac_live">
-          <label class="form-check-label" for="p${panelIdx}_ac_live">Change colour during the scroll</label>
+        <div class="ms-ac-chk" id="p${panelIdx}_ac_live_wrap">
+          <input type="checkbox" class="form-check-input" style="width:1em;height:1em;" id="p${panelIdx}_ac_live">
+          <label for="p${panelIdx}_ac_live">Change colour during the scroll</label>
         </div>
         <p class="text-muted small mb-0">The text takes the colour the chosen props show in the sequence, at full brightness: as each scroll starts, and with <em>Change colour during the scroll</em>, all the way through it (when the matrix is on this player). When the props go dark, the text holds the last colour they showed (the panel's Color is used only until they first light up); a song override's Color still wins.</p>
       </div>
@@ -709,10 +715,10 @@ function acModelList(panelIdx, selected) {
   const rows = [...missing, ...names].map((name, i) => {
     const id = `p${panelIdx}_acm_${i}`;
     const gone = missing.includes(name) ? ' <span class="text-danger">(not found)</span>' : '';
-    return `<div class="form-check ms-ac-row" data-name="${escHtml(name.toLowerCase())}">
-      <input type="checkbox" class="form-check-input" id="${id}" value="${escHtml(name)}" ${selected.includes(name)?'checked':''}>
-      <label class="form-check-label" for="${id}">${escHtml(name)}${gone}</label>
-    </div>`;
+    return `<label class="ms-ac-row" data-name="${escHtml(name.toLowerCase())}" for="${id}">
+      <input type="checkbox" class="form-check-input" style="width:1em;height:1em;" id="${id}" value="${escHtml(name)}" ${selected.includes(name)?'checked':''}>
+      <span>${escHtml(name)}${gone}</span>
+    </label>`;
   });
   return rows.length ? rows.join('') : '<span class="text-muted">No models found</span>';
 }
