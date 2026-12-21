@@ -409,6 +409,7 @@ class PanelController:
         self._effect_done_at: float = 0.0  # monotonic time when effect completion was first detected
         self._warned_no_model: bool = False  # warn once per config, not on every poll
         self._warned_no_helper: bool = False  # Auto Color on but the helper isn't running: warn once
+        self._helper_missing_since: Optional[float] = None  # monotonic time the helper's file was first missed
         self._last_color: str = ""            # the colour of the scroll last sent
         self._color_source: str = ""          # where it came from: auto, fixed or override
 
@@ -459,13 +460,19 @@ class PanelController:
             return fixed, "fixed"
         colors = read_auto_colors()
         if colors is None:
-            if not self._warned_no_helper:
+            # The helper writes its file within a quarter second of seeing a
+            # panel turn Auto Color on, so only warn once it has stayed away.
+            now = time.monotonic()
+            if self._helper_missing_since is None:
+                self._helper_missing_since = now
+            if not self._warned_no_helper and now - self._helper_missing_since > AUTO_COLOR_STALE:
                 log.warning("Panel '%s': Auto Color is on but the colour helper isn't running "
                             "(not built, or fppd not restarted since install); using the panel colour",
                             self.cfg.get("name"))
                 self._warned_no_helper = True
             return fixed, "fixed"
         self._warned_no_helper = False
+        self._helper_missing_since = None
         entry = colors.get(self.cfg.get("id", "")) or {}
         color = entry.get("color") or ""
         if _HEX_COLOR.match(color):   # the props' colour, or the last one while they're dark
@@ -668,6 +675,7 @@ class PanelController:
             self.cfg = panel_cfg
             self._warned_no_model = False
             self._warned_no_helper = False
+            self._helper_missing_since = None
             if global_cfg is not None:
                 self.gcfg = global_cfg
             self._stop_effect()
