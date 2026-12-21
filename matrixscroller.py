@@ -36,6 +36,11 @@ DEFAULT_CFG  = os.path.join(PLUGIN_DIR, "config.json")
 LOG_PATH     = os.path.join(LOG_DIR, "plugin-fpp-matrixscroller.log")
 _OLD_LOG_PATH = os.path.join(LOG_DIR, "fpp-matrixscroller.log")
 API_PORT     = 32329
+# Written four times a second by the auto colour helper (src/AutoColorPlugin.cpp,
+# loaded by fppd), which uses the same path.
+AUTO_COLOR_PATH = ("/dev/shm/fpp-matrixscroller-autocolor.json" if os.path.isdir("/dev/shm")
+                   else "/tmp/fpp-matrixscroller-autocolor.json")
+AUTO_COLOR_STALE = 3.0   # seconds without a write: the helper isn't running
 
 def _get_git_commit() -> str:
     try:
@@ -269,6 +274,32 @@ def detect_fonts() -> List[str]:
         return _detected_fonts
 
 
+_HEX_COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
+def read_auto_colors() -> Optional[dict]:
+    """The auto colour helper's latest colours, {panel id: {"color", "lit",
+    "nodes", "mode", "errors"}}, or None when the helper isn't writing them
+    (not built, not loaded by fppd, or fppd stopped)."""
+    try:
+        if time.time() - os.stat(AUTO_COLOR_PATH).st_mtime > AUTO_COLOR_STALE:
+            return None
+        with open(AUTO_COLOR_PATH) as f:
+            data = json.load(f)
+        panels = data.get("panels")
+        return panels if isinstance(panels, dict) else {}
+    except (OSError, ValueError):
+        return None
+
+
+def auto_color_settings(panel_cfg: dict) -> Optional[dict]:
+    """The panel's auto_color block when Auto Color is on with props to follow."""
+    ac = panel_cfg.get("auto_color")
+    if isinstance(ac, dict) and ac.get("enabled") and ac.get("models"):
+        return ac
+    return None
+
+
 def get_fpp_media_meta(host: str, filename: str) -> dict:
     """Return format.tags dict from FPP's ffprobe endpoint for a media file."""
     encoded = quote(filename, safe='')
@@ -377,6 +408,9 @@ class PanelController:
         self._effect_active: bool = False
         self._effect_done_at: float = 0.0  # monotonic time when effect completion was first detected
         self._warned_no_model: bool = False  # warn once per config, not on every poll
+        self._warned_no_helper: bool = False  # Auto Color on but the helper isn't running: warn once
+        self._last_color: str = ""            # the colour of the scroll last sent
+        self._color_source: str = ""          # where it came from: auto, fixed or override
 
     def _get_song_overrides(self, song_key: str) -> dict:
         """Return the song_overrides entry matching song_key (case-insensitive, extension-optional)."""
@@ -412,7 +446,33 @@ class PanelController:
                     return k
         return ""
 
-    def _build_effect_payload(self, message: str, overrides: dict = None) -> dict:
+    def _pick_color(self, ov: dict):
+        """(colour, source) for a scroll about to start. A song override's
+        colour wins; then, with Auto Color on, the props' colour from the
+        helper, held at the last one while they're dark; else, or when the
+        helper isn't running or the props haven't lit yet, the panel's own
+        colour."""
+        fixed = self.cfg.get("color", "#ff0000")
+        if ov.get("color"):
+            return ov["color"], "override"
+        if not auto_color_settings(self.cfg):
+            return fixed, "fixed"
+        colors = read_auto_colors()
+        if colors is None:
+            if not self._warned_no_helper:
+                log.warning("Panel '%s': Auto Color is on but the colour helper isn't running "
+                            "(not built, or fppd not restarted since install); using the panel colour",
+                            self.cfg.get("name"))
+                self._warned_no_helper = True
+            return fixed, "fixed"
+        self._warned_no_helper = False
+        entry = colors.get(self.cfg.get("id", "")) or {}
+        color = entry.get("color") or ""
+        if _HEX_COLOR.match(color):   # the props' colour, or the last one while they're dark
+            return color, "auto"
+        return fixed, "fixed"
+
+    def _build_effect_payload(self, message: str, overrides: dict = None, color: str = "") -> dict:
         """Build the REST payload for PUT /api/overlays/model/{name}/text."""
         cfg = self.cfg
         ov  = overrides or {}
@@ -423,7 +483,7 @@ class PanelController:
             "FontSize":       int(ov.get("fontsize")        or cfg.get("fontsize",        10)),
             "AntiAlias":      False,
             "PixelsPerSecond": int(ov.get("pixelspersecond") or cfg.get("pixelspersecond", 15)),
-            "Color":          ov.get("color")               or cfg.get("color",           "#ff0000"),
+            "Color":          color or ov.get("color")      or cfg.get("color",           "#ff0000"),
             "AutoEnable":     True,
         }
 
@@ -498,8 +558,10 @@ class PanelController:
 
             cfg = self.cfg
             ov  = overrides or {}
+            # The auto colour itself is left out: it is picked at each send, so a
+            # new colour shows from the next repeat instead of restarting the scroll.
             cmd_sig = "|".join(str(x) for x in [
-                ov.get("color")           or cfg.get("color",           "#ff0000"),
+                ov.get("color") or ("auto" if auto_color_settings(cfg) else cfg.get("color", "#ff0000")),
                 ov.get("font")            or cfg.get("font",            "NimbusSans-Regular"),
                 ov.get("fontsize")        or cfg.get("fontsize",        10),
                 ov.get("position")        or cfg.get("position",        "R2L"),
@@ -531,13 +593,18 @@ class PanelController:
             # Always stop before sending so FPP creates a fresh TextMovementEffect
             # with the correct starting position rather than reusing stale x/y state.
             self._stop_effect()
-            payload = self._build_effect_payload(message, overrides)
+            color, source = self._pick_color(ov)
+            payload = self._build_effect_payload(message, overrides, color)
             model_enc = quote(self.cfg.get("model", ""), safe="")
             if fpp_put(host, f"/api/overlays/model/{model_enc}/text", payload):
                 self.current_message = message
                 self.current_mode = mode
                 self.current_song_key = song_key
                 self._last_cmd_sig = cmd_sig
+                self._last_color = color
+                self._color_source = source
+                if source == "auto":
+                    log.debug("Panel '%s' auto colour %s", cfg.get("name"), color)
                 self._last_sent_at = time.monotonic()
                 self._effect_done_at = 0.0
                 self._effect_active = True
@@ -555,16 +622,36 @@ class PanelController:
             self._effect_done_at = 0.0
             self._effect_active = False
 
-    def status(self) -> dict:
+    def status(self, auto_colors: Optional[dict] = None) -> dict:
+        """auto_colors: read_auto_colors() once for all panels (None: helper not running)."""
         with self._lock:
             overrides = self._get_song_overrides(self.current_song_key) if self.current_mode == "media" else {}
-            active_color = overrides.get("color") or self.cfg.get("color", "#ff0000")
+            if self._effect_active and self._last_color:
+                active_color, source = self._last_color, self._color_source
+            else:
+                active_color = overrides.get("color") or self.cfg.get("color", "#ff0000")
+                source = "override" if overrides.get("color") else "fixed"
+            auto = None
+            ac = auto_color_settings(self.cfg)
+            if ac:
+                entry = (auto_colors or {}).get(self.cfg.get("id", "")) or {}
+                auto = {
+                    "helper": auto_colors is not None,   # the helper is running
+                    "color": entry.get("color", ""),     # the props' colour, held while dark ("" until first lit)
+                    "lit": bool(entry.get("lit")),
+                    "nodes": entry.get("nodes", 0),
+                    "live": bool(entry.get("live")),         # recolouring the text during the scroll now
+                    "live_note": entry.get("live_note", ""), # why it can't, "" when it can
+                    "errors": entry.get("errors", []),
+                }
         return {
             "id": self.cfg.get("id"),
             "name": self.cfg.get("name"),
             "enabled": self.cfg.get("enabled", True),
             "model": self.cfg.get("model", ""),
             "color": active_color,
+            "color_source": source,
+            "auto_color": auto,
             "mode": self.current_mode,
             "message": self.current_message,
             "song_key": self.current_song_key,
@@ -580,6 +667,7 @@ class PanelController:
         with self._lock:
             self.cfg = panel_cfg
             self._warned_no_model = False
+            self._warned_no_helper = False
             if global_cfg is not None:
                 self.gcfg = global_cfg
             self._stop_effect()
@@ -897,9 +985,12 @@ class MatrixScrollerDaemon:
 
     def get_status(self) -> dict:
         with self._lock:
-            panels_status = [p.status() for p in self.panels.values()]
+            panels = list(self.panels.values())
+        auto_colors = read_auto_colors()
+        panels_status = [p.status(auto_colors) for p in panels]
         return {
             "running": self._running,
+            "auto_color_helper": auto_colors is not None,
             "current_song": self._current_song,
             "media_meta": self._media_meta,
             "panels": panels_status,

@@ -19,6 +19,7 @@
             "position": "R2L",
             "pixelspersecond": 15,
             "repeat_delay": 0,
+            "auto_color": { "enabled": false, "models": [], "mode": "dominant", "smoothing": 1.0, "live": true },
             "media": {
                 "enabled": true,
                 "pre_roll": { "enabled": false, "text": "" },
